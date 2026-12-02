@@ -511,6 +511,12 @@ reads closed starts with the countdown redraw stopped: the lid observer
 reports changes only, so no close event arrives for it. The next lid open
 restarts the redraw. A lid closed at a desk reads open then, unless
 reconcile keeps lid-close actions from a close in that session.
+One exception: a lid that read open when the start was asked for and reads
+closed, with no external display, once the session is active closed during
+the start (the observer starts only after the 5 s sleep read-back). Its
+close actions run then, through the same path as an observed close, once
+any change still in the 2 s debounce has settled
+(`AppServices.closeMissedByStart`).
 Freeze scope rules:
 
 - Two scopes. The explicit freeze list: apps the user picks by bundle id from

@@ -1407,7 +1407,12 @@ final class SessionManager {
             return false
         }
         let ticket = endTicket
-        let started = await exclusive("start") { await self.performStart(duration: duration, ticket: ticket) }
+        // Read before the start's lock and its 5 s sleep read-back: a lid
+        // that reads closed once the session is active closed during them.
+        let lidOpenWhenAsked = clamshell() == false
+        let started = await exclusive("start") {
+            await self.performStart(duration: duration, ticket: ticket, lidOpenWhenAsked: lidOpenWhenAsked)
+        }
         // A start that goes through before a refused launch reconcile runs
         // again drops that reconcile, and takes over its check.
         await settleEarlierCommand()
@@ -1415,7 +1420,7 @@ final class SessionManager {
         return false
     }
 
-    private func performStart(duration: TimeInterval, ticket: Int) async -> Bool {
+    private func performStart(duration: TimeInterval, ticket: Int, lidOpenWhenAsked: Bool) async -> Bool {
         guard session == nil else {
             Log.info("start ignored: session already active")
             return false
@@ -1510,8 +1515,9 @@ final class SessionManager {
         applyAppNapInJournal()
         endRequestedSinceStart = false
         syncScreenAwake()
-        // Every observer lives in AppServices.
-        services?.start(for: self)
+        // Every observer lives in AppServices. A lid closed during this start
+        // gets its close actions there (`AppServices.closeMissedByStart`).
+        services?.start(for: self, lidOpenWhenAsked: lidOpenWhenAsked)
         // PR3: schedule "5 minutes left" notification.
         return true
     }

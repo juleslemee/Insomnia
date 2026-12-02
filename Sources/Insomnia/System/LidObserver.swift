@@ -56,6 +56,12 @@ final class LidObserver {
         (read() ?? .open) != .open
     }
 
+    /// The registry and display list as they read now, whatever was
+    /// delivered; nil when the lid is unavailable.
+    var reading: LidReading? {
+        read()
+    }
+
     private let read: () -> LidReading?
     private let debounce: TimeInterval
     private var lastDelivered: Bool = false

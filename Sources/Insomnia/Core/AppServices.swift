@@ -128,8 +128,11 @@ final class AppServices {
         status.refresher = { [weak self] in await self?.refreshOnDemand() }
     }
 
-    /// Called by SessionManager once a session is active.
-    func start(for manager: SessionManager) {
+    /// Called by SessionManager once a session is active. `lidOpenWhenAsked`:
+    /// the lid read open when this session's start was asked for (false for
+    /// a session reconcile finds at launch), so a lid that reads closed now
+    /// closed during the start (`replayCloseMissedByTheStart`).
+    func start(for manager: SessionManager, lidOpenWhenAsked: Bool = false) {
         guard !running else { return }
         running = true
         self.manager = manager
@@ -198,6 +201,34 @@ final class AppServices {
 
         browserTasks.append(Task { await self.refreshBrowsers() })
         syncState()
+        replayCloseMissedByTheStart(lidOpenWhenAsked: lidOpenWhenAsked)
+    }
+
+    /// Whether a session start runs the close actions itself: the lid read
+    /// open when the start was asked for and now reads closed, with no
+    /// external display. The observer reports changes only, and it starts
+    /// after the start's sleep read-back (`SleepGuard.settle`, 5 s), so a lid
+    /// closed right after the click (start a timer, then close the lid) never
+    /// arrives as a close: the panel stayed lit under the lid and nothing was
+    /// muted or frozen. A lid already closed when the start was asked for (a
+    /// `--session start` under a closed lid), closed at a desk, or whose
+    /// display list cannot be read keeps the spec's rule (section 3): taken
+    /// as closed, with no close actions.
+    nonisolated static func closeMissedByStart(lidOpenWhenAsked: Bool, reading: LidReading?) -> Bool {
+        lidOpenWhenAsked && reading == .closed
+    }
+
+    /// Runs the close a start missed (`closeMissedByStart`) through the
+    /// observer's path, once a change still in its 2 s debounce has settled:
+    /// a change delivered meanwhile has run the actions for its own state.
+    private func replayCloseMissedByTheStart(lidOpenWhenAsked: Bool) {
+        guard Self.closeMissedByStart(lidOpenWhenAsked: lidOpenWhenAsked, reading: lid.reading) else { return }
+        lid.whenSettled { [weak self] delivered in
+            guard let self, self.running, !delivered,
+                  Self.closeMissedByStart(lidOpenWhenAsked: true, reading: self.lid.reading) else { return }
+            Log.info("lid closed during the session start: running the close actions now")
+            self.lidChanged(true)
+        }
     }
 
     func stop() {
