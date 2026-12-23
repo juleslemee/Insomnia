@@ -866,6 +866,50 @@ final class FakeLidWatcher: LidWatching {
     }
 }
 
+/// Stands in for the `PowerMonitor` the manager follows the power source
+/// with while a session waits for the charger. Like IOKit's notification, a
+/// change reaches the manager only while the watcher runs.
+@MainActor
+final class FakePowerWatcher: PowerWatching {
+    private(set) var battery: BatteryStatus = .percent(50)
+    private(set) var isCharging = false
+    var onChange: (() -> Void)?
+    private(set) var running = false
+    private(set) var starts = 0
+
+    func start() {
+        running = true
+        starts += 1
+    }
+
+    func stop() { running = false }
+
+    /// The power source changes; the manager hears of it if it listens.
+    func change(_ percent: Int, charging: Bool) {
+        battery = .percent(percent)
+        isCharging = charging
+        guard running else { return }
+        onChange?()
+    }
+}
+
+/// Counts the wake holds taken and let go.
+final class FakeWakeHold: WakeHolding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _taken = 0
+    private var _held = 0
+    var taken: Int { lock.withLock { _taken } }
+    var held: Int { lock.withLock { _held } }
+
+    func hold(seconds: TimeInterval) -> @Sendable () -> Void {
+        lock.withLock {
+            _taken += 1
+            _held += 1
+        }
+        return { self.lock.withLock { self._held -= 1 } }
+    }
+}
+
 /// What the process table holds, for `SessionManager.processLookup`: a pid
 /// not listed is gone.
 final class FakeProcessTable: @unchecked Sendable {
@@ -948,6 +992,9 @@ struct Harness {
     let lidWatcher: FakeLidWatcher
     /// Where a test posts `LidObserver.displaysChanged`.
     let displayCenter = NotificationCenter()
+    /// Shared by every manager this harness makes, like `lidWatcher`.
+    let power: FakePowerWatcher
+    let wakeHold: FakeWakeHold
     let processes: FakeProcessTable
 
     init(now: Date = Date(timeIntervalSince1970: 1_800_000_000)) {
@@ -965,6 +1012,8 @@ struct Harness {
         clamshell = FakeClamshell(false)
         lidSleep = FakeClosedLidSleep(sleepGuard: guardFake, recoveryLock: home.paths.recoveryLock)
         lidWatcher = FakeLidWatcher()
+        power = FakePowerWatcher()
+        wakeHold = FakeWakeHold()
         processes = FakeProcessTable()
     }
 
@@ -1033,6 +1082,8 @@ struct Harness {
             recoveryRetryDelay: retryDelay,
             closedLidSleepConfirmDelay: confirmDelay,
             displayNotifications: displayCenter,
+            powerWatch: power,
+            wakeHold: wakeHold,
             reassertDelay: reassertDelay,
             keptRecheckDelay: keptRecheckDelay,
             keptRecheckAttempts: keptRecheckAttempts,

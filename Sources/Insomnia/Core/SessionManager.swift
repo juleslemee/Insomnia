@@ -28,6 +28,15 @@ enum EndReason: String, Sendable {
         case .user, .quit, .backstop, .recoveryUnavailable, .startFailed: false
         }
     }
+
+    /// The battery ended it, so the session goes on once there is power
+    /// again (`WaitingSession`).
+    var waitsForPower: Bool {
+        switch self {
+        case .batteryFloor, .batteryUnreadable: true
+        case .timer, .thermalCritical, .user, .quit, .backstop, .recoveryUnavailable, .startFailed: false
+        }
+    }
 }
 
 /// What `end` achieved. Callers that are about to quit need to know whether
@@ -156,6 +165,21 @@ final class SessionManager {
     /// command's exit removes it without touching a newer failure: the task
     /// holding the lock for the command clears it then (`holdLock`).
     private(set) var commandWarning: String?
+    /// The session the battery ended, until it goes on
+    /// (`goOnIfPowered`), a session starts, the person says to stop
+    /// waiting, or its end time comes.
+    private(set) var waiting: WaitingSession? {
+        didSet {
+            guard waiting == nil, oldValue != nil else { return }
+            powerWatch.stop()
+            powerWatch.onChange = nil
+        }
+    }
+    /// Why and when the last session ended; nil from a start on.
+    private(set) var lastEnd: EndedSession?
+    /// The level the battery ends the running session below, and the
+    /// battery's own at that reading (`FloorRuleDriver`).
+    private(set) var endFloorNow: (level: EndFloor.Level, percent: Int?) = (.off, nil)
     /// UIDs of output devices whose saved volume could not be restored
     /// because they were not connected at the last try. Each try decides
     /// again: a device that came back and then failed to restore is no
@@ -443,6 +467,23 @@ final class SessionManager {
     private let closedLidSleepConfirmDelay: TimeInterval
     /// Where `LidObserver.displaysChanged` is posted.
     private let displayNotifications: NotificationCenter
+    /// The power source while a session waits for it. The session's own
+    /// monitor stops with the session.
+    @ObservationIgnored private let powerWatch: any PowerWatching
+    @ObservationIgnored private let wakeHold: any WakeHolding
+    /// The start of a waiting session under way.
+    @ObservationIgnored private var goOnTask: Task<Void, Never>?
+    /// Why Low Power Mode could not be read at the last try. The floor rules
+    /// try again at each battery reading, and one reason lasts: High Power,
+    /// a setting of the person's. It is logged once until it changes.
+    @ObservationIgnored private var lowPowerUnread: String?
+    /// How many starts of the session waiting now have failed.
+    @ObservationIgnored private var goOnFailures = 0
+    static let goOnFailureLimit = 3
+    /// Counts the sessions that went on by themselves, so a start asked for
+    /// just before one did still gets the length it asked for
+    /// (`performStart`).
+    @ObservationIgnored private var sessionsGoneOn = 0
     private let clock: @Sendable () -> Date
     /// What the process table says a pid is now. Read only, to tell whether
     /// a recorded command is still running (`recordedLockHolder`).
@@ -681,6 +722,8 @@ final class SessionManager {
         recoveryRetryDelay: TimeInterval = 30,
         closedLidSleepConfirmDelay: TimeInterval = LidObserver.debounce,
         displayNotifications: NotificationCenter = .default,
+        powerWatch: (any PowerWatching)? = nil,
+        wakeHold: any WakeHolding = NoopWakeHold(),
         reassertDelay: Duration = .seconds(2),
         keptRecheckDelay: Duration = .seconds(3),
         keptRecheckAttempts: Int = 20,
@@ -711,6 +754,8 @@ final class SessionManager {
         self.recoveryRetryDelay = recoveryRetryDelay
         self.closedLidSleepConfirmDelay = closedLidSleepConfirmDelay
         self.displayNotifications = displayNotifications
+        self.powerWatch = powerWatch ?? NoopPowerWatcher()
+        self.wakeHold = wakeHold
         self.reassertDelay = reassertDelay
         self.keptRecheckDelay = keptRecheckDelay
         self.keptRecheckAttempts = keptRecheckAttempts
@@ -789,7 +834,9 @@ final class SessionManager {
             displayAssertions: IOPMDisplayAssertions(),
             notifier: notifier,
             closedLidSleep: IOKitClosedLidSleep(),
-            closedLidWatcher: LidObserver()
+            closedLidWatcher: LidObserver(),
+            powerWatch: PowerMonitor(),
+            wakeHold: IOPMWakeHold()
         )
         let services = AppServices(
             paths: paths,
@@ -1398,6 +1445,28 @@ final class SessionManager {
     /// it was ignored, refused, abandoned or failed (`SessionCommand`
     /// reports it).
     func tryStart(duration: TimeInterval) async -> Bool {
+        await tryStart(.asked(duration))
+    }
+
+    enum StartRequest: Sendable {
+        /// The person's, or a script's: this many seconds from now.
+        case asked(TimeInterval)
+        /// The session the battery ended, until the end it had.
+        case goOn(WaitingSession)
+
+        /// Whether a lid that reads closed once the session is active gets
+        /// its close actions. For a start asked for, only one closed since
+        /// (`AppServices.closeMissedByStart`). A session that goes on under
+        /// a closed lid gets them again: the end undid the ones it had.
+        func runsMissedClose(lidOpenWhenAsked: Bool) -> Bool {
+            switch self {
+            case .asked: lidOpenWhenAsked
+            case .goOn: true
+            }
+        }
+    }
+
+    private func tryStart(_ request: StartRequest) async -> Bool {
         guard !quitRequested else {
             Log.info("start ignored: quit requested")
             return false
@@ -1407,11 +1476,12 @@ final class SessionManager {
             return false
         }
         let ticket = endTicket
+        let goneOn = sessionsGoneOn
         // Read before the start's lock and its 5 s sleep read-back: a lid
         // that reads closed once the session is active closed during them.
-        let lidOpenWhenAsked = clamshell() == false
+        let runsMissedClose = request.runsMissedClose(lidOpenWhenAsked: clamshell() == false)
         let started = await exclusive("start") {
-            await self.performStart(duration: duration, ticket: ticket, lidOpenWhenAsked: lidOpenWhenAsked)
+            await self.performStart(request, ticket: ticket, goneOn: goneOn, lidOpenWhenAsked: runsMissedClose)
         }
         // A start that goes through before a refused launch reconcile runs
         // again drops that reconcile, and takes over its check.
@@ -1420,13 +1490,20 @@ final class SessionManager {
         return false
     }
 
-    private func performStart(duration: TimeInterval, ticket: Int, lidOpenWhenAsked: Bool) async -> Bool {
+    private func performStart(_ request: StartRequest, ticket: Int, goneOn: Int, lidOpenWhenAsked: Bool) async -> Bool {
         guard session == nil else {
+            if case let .asked(duration) = request, sessionsGoneOn != goneOn, endTicket == ticket, !quitRequested {
+                return await replaceEnd(duration: duration)
+            }
             Log.info("start ignored: session already active")
             return false
         }
         guard endTicket == ticket, !quitRequested else {
             Log.info("start abandoned: an end was requested first")
+            return false
+        }
+        if case let .goOn(waited) = request, waiting != waited {
+            Log.info("start abandoned: the session no longer waits for power")
             return false
         }
         // An end queued ahead of this start may have left itself to its
@@ -1438,7 +1515,11 @@ final class SessionManager {
         // The person wants the Mac awake now.
         dropClosedLidSleep()
         let now = clock()
-        let new = SessionMath.newSession(now: now, duration: duration, maxDuration: config.maxDuration)
+        let new: Session
+        switch request {
+        case let .asked(duration): new = SessionMath.newSession(now: now, duration: duration, maxDuration: config.maxDuration)
+        case let .goOn(waited): new = Session(startedAt: now, endsAt: waited.endsAt)
+        }
         // What was on disk before this attempt, read under the lock. A
         // rollback puts exactly this back: an entry an earlier failed restore
         // left behind is evidence, not something this start may clear.
@@ -1510,7 +1591,16 @@ final class SessionManager {
         foreignSleepWarning = nil
         sleepNotHeld = false
         announcedSleepNotHeld = false
-        Log.info("session started until \(iso(new.endsAt)) (\(Int(duration))s requested)")
+        waiting = nil
+        lastEnd = nil
+        endFloorNow = (.off, nil)
+        switch request {
+        case let .asked(duration):
+            Log.info("session started until \(iso(new.endsAt)) (\(Int(duration))s requested)")
+        case .goOn:
+            sessionsGoneOn += 1
+            Log.info("session goes on until \(iso(new.endsAt)): there is power again")
+        }
         await armDeadline(new.endsAt)
         applyAppNapInJournal()
         endRequestedSinceStart = false
@@ -1520,6 +1610,104 @@ final class SessionManager {
         services?.start(for: self, lidOpenWhenAsked: lidOpenWhenAsked)
         // PR3: schedule "5 minutes left" notification.
         return true
+    }
+
+    /// A start asked for while the session the battery ended was going on by
+    /// itself, and that got there second. The person's length wins: the
+    /// running session ends when theirs would have.
+    private func replaceEnd(duration: TimeInterval) async -> Bool {
+        guard let current = session, pendingEnd == nil else { return false }
+        var updated = current
+        updated.endsAt = SessionMath.endsAt(start: clock(), duration: duration, maxDuration: config.maxDuration)
+        do {
+            try store.saveSession(updated)
+        } catch {
+            fail("could not write session: \(error.localizedDescription)")
+            return false
+        }
+        session = updated
+        lastError = nil
+        Log.info("session that went on by itself now runs until \(iso(updated.endsAt)) (\(Int(duration))s requested)")
+        await armDeadline(updated.endsAt)
+        syncScreenAwake()
+        return true
+    }
+
+    // MARK: A session the battery ended
+
+    /// Follows the power source for a session that waits for it, and goes on
+    /// at once if the Mac already has power (the charger came during the
+    /// end). Nothing polls: the monitor hears of each change, a Mac asleep
+    /// at its next wake, which plugging in the charger causes.
+    private func watchPowerIfWaiting() {
+        guard waiting != nil else { return }
+        powerWatch.onChange = { [weak self] in self?.goOnIfPowered() }
+        powerWatch.start()
+        goOnIfPowered()
+    }
+
+    private func goOnIfPowered() {
+        guard let waiting, goOnTask == nil else { return }
+        guard SessionMath.remaining(until: waiting.endsAt, at: clock()) >= SessionMath.minimumDuration else {
+            Log.info("the session the battery ended is over: its end time has come")
+            self.waiting = nil
+            return
+        }
+        guard session == nil, pendingEnd == nil, !quitRequested,
+              waiting.canGoOn(battery: powerWatch.battery, isCharging: powerWatch.isCharging) else { return }
+        goOnTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.goOn(waiting)
+            self.goOnTask = nil
+        }
+    }
+
+    private func goOn(_ waited: WaitingSession) async {
+        let letGo = wakeHold.hold(seconds: 60)
+        defer { letGo() }
+        if await tryStart(.goOn(waited)) {
+            notifier.post(title: BatteryWords.goesOnTitle, body: "There is power again. The session runs until \(SessionMath.formatEndTime(waited.endsAt, now: clock())).")
+            return
+        }
+        guard waiting == waited else { return }
+        // Tried again at the next change of the battery, which charges now.
+        goOnFailures += 1
+        guard goOnFailures >= Self.goOnFailureLimit else { return }
+        Log.error("the session the battery ended could not go on after \(goOnFailures) tries; it no longer waits")
+        waiting = nil
+    }
+
+    /// The menu's "Stop waiting": the session stays ended.
+    func stopWaitingForPower() {
+        guard waiting != nil else { return }
+        Log.info("the session the battery ended no longer waits for power: the person stopped it")
+        waiting = nil
+    }
+
+    /// The level the battery ends the session below, from each floor run.
+    func noteEndFloor(_ level: EndFloor.Level, percent: Int?) {
+        guard endFloorNow.level != level || endFloorNow.percent != percent else { return }
+        endFloorNow = (level, percent)
+    }
+
+    /// The menu's line for a session that runs below Settings' end floor.
+    var lowBatteryLine: String? {
+        guard isActive, let percent = endFloorNow.percent else { return nil }
+        return BatteryWords.running(endFloorNow.level, percent: percent, settings: config.endFloor)
+    }
+
+    /// The session that waits for power, while there is time left of it.
+    var waitingForPower: WaitingSession? {
+        guard session == nil, let waiting,
+              SessionMath.remaining(until: waiting.endsAt, at: clock()) >= SessionMath.minimumDuration else { return nil }
+        return waiting
+    }
+
+    /// The menu's lines about the last session, if it ended by itself: why,
+    /// then what it waits for.
+    var endedLines: [String] {
+        guard !isActive, let why = BatteryWords.ended(lastEnd, settings: config.endFloor, now: clock()) else { return [] }
+        return [why] + (waitingForPower.map { [BatteryWords.goesOn($0, it: "It", now: clock())] } ?? [])
     }
 
     func extend(by extra: TimeInterval) async {
@@ -1600,6 +1788,8 @@ final class SessionManager {
         endRequestedSinceStart = true
         syncScreenAwake()
         if reason == .quit { quitRequested = true }
+        // The person's own end is for the session that waits, too.
+        if reason == .user || reason == .quit { waiting = nil }
         // Only an end that finds the session owes the sleep. A retry of an
         // end that has already run (session.json kept in place, a restore
         // left to this process) finds none, so the sleep that end owed is
@@ -1651,6 +1841,7 @@ final class SessionManager {
         }
         // The app stays to ask, so starts are no longer refused for the quit.
         if reason == .quit, closedLidSleepOwed { quitRequested = false }
+        watchPowerIfWaiting()
         return outcome
     }
 
@@ -1823,7 +2014,10 @@ final class SessionManager {
         endsRunning += 1
         defer { endsRunning -= 1 }
         let had = session != nil
-        if had { lastEndReason = reason }
+        if let session {
+            lastEndReason = reason
+            noteEnd(of: session, reason: reason)
+        }
         Log.info("session end (\(reason.rawValue))")
         stopTimers()
         countdownPaused = false
@@ -1964,6 +2158,22 @@ final class SessionManager {
         return .restored
     }
 
+    /// Keeps why the session ended for the menu, and a session the battery
+    /// ended for later (`WaitingSession`).
+    private func noteEnd(of ended: Session, reason: EndReason) {
+        let now = clock()
+        let level = endFloorNow.level
+        lastEnd = EndedSession(reason: reason, at: now, level: reason == .batteryFloor ? level : nil)
+        guard reason.waitsForPower, SessionMath.remaining(until: ended.endsAt, at: now) >= SessionMath.minimumDuration else {
+            waiting = nil
+            return
+        }
+        var needsPercent: Int?
+        if reason == .batteryFloor, case .weakCharger = level { needsPercent = config.endFloor }
+        goOnFailures = 0
+        waiting = WaitingSession(endsAt: ended.endsAt, needsPercent: needsPercent)
+    }
+
     /// What an end checks before it reports a restore. A brightness kept
     /// after a refused restore is left out of `isDirty`, since no build
     /// whose guard refuses it can restore it, and so is one waiting for a
@@ -2058,12 +2268,16 @@ final class SessionManager {
         if on {
             guard !state.lowPowerSetByUs, endTicket == ticket else { return false }
             do {
-                if try await sleepGuard.isLowPowerModeOn() {
+                let isOn = try await sleepGuard.isLowPowerModeOn()
+                lowPowerUnread = nil
+                if isOn {
                     Log.info("low power mode already on; leaving it alone")
                     return false
                 }
             } catch {
-                Log.error("could not read low power mode; not enabling it: \(error.localizedDescription)")
+                let why = error.localizedDescription
+                if lowPowerUnread != why { Log.error("could not read low power mode; not enabling it: \(why)") }
+                lowPowerUnread = why
                 return false
             }
             guard endTicket == ticket else { return false }
@@ -3857,9 +4071,10 @@ final class SessionManager {
         }
     }
 
-    private func endBody(_ reason: EndReason, waiting: [SavedAudioOutput]) -> String {
-        let body = endBody(reason, outputsWaiting: !waiting.isEmpty)
-        return waiting.isEmpty ? body : "\(body) \(Self.stillMutedSentence(waiting))"
+    private func endBody(_ reason: EndReason, waiting outputs: [SavedAudioOutput]) -> String {
+        var body = endBody(reason, outputsWaiting: !outputs.isEmpty)
+        if reason.waitsForPower, let waiting { body += " \(BatteryWords.goesOn(waiting, now: clock()))" }
+        return outputs.isEmpty ? body : "\(body) \(Self.stillMutedSentence(outputs))"
     }
 
     /// The end notification's sentence about output devices that were not
@@ -3893,7 +4108,7 @@ final class SessionManager {
         case .timer: "Time is up. Sleep is back to normal."
         case .user: "Ended by you. Sleep is back to normal."
         case .quit: "Insomnia quit. Sleep is back to normal."
-        case .batteryFloor: "Battery fell below \(config.endFloor)%. Sleep is back to normal."
+        case .batteryFloor: "\(BatteryWords.fell(lastEnd?.level, settings: config.endFloor)) Sleep is back to normal."
         case .batteryUnreadable: "The battery level could not be read twice in a row, so the \(config.endFloor)% floor could not be applied. Sleep is back to normal."
         case .thermalCritical: "Thermal state is critical. Sleep is back to normal."
         case .backstop: outputsWaiting

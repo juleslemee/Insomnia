@@ -9,7 +9,8 @@ final class FloorRulesTests: XCTestCase {
     }
 
     func eval(battery: BatteryStatus, charging: Bool = false, thermal: ProcessInfo.ThermalState = .nominal, hot: Bool = false, lid: Bool = false, lp: Bool = false, config: Config = Config()) -> [FloorRules.Action] {
-        FloorRules.evaluate(battery: battery, isCharging: charging, thermal: thermal, hot: hot, lidClosed: lid, lowPowerSetByUs: lp, config: config)
+        // A session that ran down from above the floor: Settings' own ends it.
+        FloorRules.evaluate(battery: battery, endsBelow: charging ? 0 : config.endFloor, isCharging: charging, thermal: thermal, hot: hot, lidClosed: lid, lowPowerSetByUs: lp, config: config)
     }
 
     // Row 1: battery below lowPowerFloor -> lowpowermode 1
@@ -268,7 +269,10 @@ final class FloorRuleDriverTests: XCTestCase {
         let m = h.makeManager()
         await m.start(duration: 3600)
         let driver = FloorRuleDriver(manager: m, notifier: h.notifier)
-        await driver.run(battery: .percent(8), isCharging: false, thermal: .nominal, lidClosed: false)
+        // Above both floors first: a session that starts below the end floor runs on (EndFloorTests).
+        await driver.run(battery: .percent(60), isCharging: false, thermal: .nominal, lidClosed: false)
+        XCTAssertTrue(m.isActive)
+        await driver.run(battery: .percent(9), isCharging: false, thermal: .nominal, lidClosed: false)
         XCTAssertFalse(m.isActive)
         XCTAssertNil(try h.store.loadSession())
         XCTAssertEqual(h.guardFake.calls.last, "disablesleep 0")
@@ -366,6 +370,21 @@ final class FloorRuleDriverTests: XCTestCase {
         XCTAssertFalse(h.guardFake.calls.contains("lowpowermode 1"))
         XCTAssertEqual(try h.store.loadState()?.lowPowerSetByUs, false)
         XCTAssertFalse(h.notifier.posts.contains { $0.title == "Low Power Mode on" })
+    }
+
+    /// High Power on battery is a setting of the person's and reads as
+    /// unknown each time the rules look: the log says so once.
+    func testAReasonThatLastsIsLoggedOnce() async throws {
+        h.guardFake.throwOn = ["pmset -g custom"]
+        let m = h.makeManager()
+        await m.start(duration: 3600)
+        let driver = FloorRuleDriver(manager: m, notifier: h.notifier)
+        for percent in [35, 34, 33] {
+            await driver.run(battery: .percent(percent), isCharging: false, thermal: .nominal, lidClosed: false)
+        }
+        XCTAssertEqual(h.guardFake.calls.filter { $0 == "pmset -g custom" }.count, 3)
+        let log = (try? String(contentsOf: h.home.paths.logFile, encoding: .utf8)) ?? ""
+        XCTAssertEqual(log.components(separatedBy: "could not read low power mode; not enabling it").count, 2, log)
     }
 
     /// `lowpowermode 1` applied the mode and then failed (a timeout). The

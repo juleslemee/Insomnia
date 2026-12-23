@@ -293,6 +293,10 @@ Settings > General opens with the Menu bar picker: Pills (the default), Compact,
 - `SleepDisabled 1` set by hand with no session: left alone and reported at launch, not cleared
 - A journal clear the backstop finishes: `chflags uchg` state.json, choose End (the menu shows "sleep restored but the journal entry could not be cleared"), `chflags nouchg`, wait for the next backstop run to log "journal cleared"; the next menu opening has no error line
 - Unreadable battery (IOKit miss) ends the session on a laptop after the second read; desktop unaffected
+- A session the battery ended goes on with the charger: during a session on battery, set "End the session below" above the charge. The session ends, the notification and the menu say why and until when it goes on, and with the lid open plugging in the charger starts it again until the end it had ("Session goes on"). Again with the lid closed: the Mac sleeps after the end, wakes when the charger comes, and `pmset -g` reads SleepDisabled 1 within about 10 s with the lid still closed; insomnia.log has "session goes on until" and the lid-close actions after it, and `pmset -g log` shows no Sleep after them. "Stop waiting for power" leaves it ended when the charger comes
+- A session started on battery below "End the session below" keeps running, the menu and one "Battery is low" notification say it ends at 3%, and the charger takes the line away
+- A second copy: with the app running, `Insomnia.app/Contents/MacOS/Insomnia` from Terminal prints "Insomnia is already running (pid …)" after about 5 s and exits 1, and `Insomnia --help` prints the usage; neither puts a second eye in the menu bar. After a force-quit the app opens again at once
+- A source install with `INSOMNIA_LOCAL_SIGN_IDENTITY` set, then a second one without it: both builds have the same `Authority=` in `codesign -dvv`, the recovery agent runs with exit code 0, and the hotspot password saved in the first build is readable in the second (no "unreadable by this build" line)
 - Settings battery menus keep the end floor below the Low Power Mode floor by moving the other menu
 - "Show the countdown in the menu bar" off: a start leaves only the eye, open, with no countdown or end control and the item no wider than idle; the right-click menu leads with the time left and End session ends the session and closes the eye; clicking the eye still opens the extend pills; turning the setting on or off mid-session changes the bar at once
 - During a session on battery, a Low Power Mode floor raised above the charge in Settings switches the mode on within seconds and lowering it switches it off, and the thermal rules toggle applies at once
@@ -376,7 +380,7 @@ Settings > General opens with the Menu bar picker: Pills (the default), Compact,
 
 - Hotspot permission, association, cancellation, and reconnect
 - An iPhone hotspot named `Name’s iPhone` (U+2019), with the SSID typed in Settings with a straight apostrophe: the outage join finds it on the first attempt and insomnia.log has "found as" with the typographic name
-- Hotspot password after a reinstall: menu and Settings report it unreadable, no prompt during an outage, re-save replaces the item (prompt on Save allowed)
+- Hotspot password after an ad-hoc reinstall: menu and Settings report it unreadable, no prompt during an outage, re-save replaces the item (prompt on Save allowed)
 - Settings location note matches what System Settings shows after the grant
 
 ### Settings

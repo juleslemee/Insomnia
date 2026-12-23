@@ -59,7 +59,8 @@ final class MenuBarCountdownOptionTests: XCTestCase {
             settings: #selector(NSObject.description),
             quit: #selector(NSObject.description),
             relaunchBrowser: #selector(NSObject.description),
-            stopWaitingForOutput: #selector(NSObject.description)
+            stopWaitingForOutput: #selector(NSObject.description),
+            stopWaitingForPower: #selector(NSObject.description)
         )
         let entry = try XCTUnwrap(menu.items.first { $0.title == StatusMenu.endSessionTitle })
         XCTAssertTrue(entry.isEnabled)

@@ -125,7 +125,11 @@ The defaults are worth knowing:
   Mac otherwise keeps running at full speed; the mode is switched off again
   when the lid opens, unless a battery or thermal rule still wants it.
 - **Battery rules:** below 40% on battery, request Low Power Mode; below 10%,
-  end the session. A battery that is present but cannot be read on two
+  end the session. A session the battery ended goes on by itself once you plug
+  in the charger, until the end it had, with the lid closed too; the menu says
+  so and has "Stop waiting for power". A session you start below 10%, or whose
+  charger you pull there, runs until 3%, and so does one whose battery drains
+  on a charger too small for the load. A battery that is present but cannot be read on two
   consecutive reads while on battery also ends the session, with a
   notification saying why: the floor cannot be applied to a level nobody can
   read. One failed read is tolerated, and the level is re-read every 30 s

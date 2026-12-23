@@ -36,11 +36,14 @@ enum StatusMenu {
             /// save the item was built for, its save ID included, so a
             /// later one is not dropped.
             case stopWaitingForOutput(SavedAudioOutput)
+            /// The session the battery ended does not go on with the
+            /// charger: it stays ended.
+            case stopWaitingForPower
 
             var isAction: Bool {
                 switch self {
                 case .info, .warning, .separator: false
-                case .endSession, .settings, .quit, .relaunchBrowser, .stopWaitingForOutput: true
+                case .endSession, .settings, .quit, .relaunchBrowser, .stopWaitingForOutput, .stopWaitingForPower: true
                 }
             }
         }
@@ -70,6 +73,7 @@ enum StatusMenu {
     static let endSessionTitle = "End session"
     static let settingsTitle = "Settings\u{2026}"
     static let quitTitle = "Quit Insomnia"
+    static let stopWaitingForPowerTitle = "Stop waiting for power"
     static let warningSymbol = "exclamationmark.triangle.fill"
 
     /// The time-left line, from the session's minute-granularity text
@@ -95,6 +99,11 @@ enum StatusMenu {
     /// `remaining` is the time left, given while a session runs and the bar
     /// does not show it: the countdown is turned off, or it shows the end
     /// time. It heads the menu.
+    /// `lowBattery` is the line of a session that runs below the battery
+    /// floor in Settings (`SessionManager.lowBatteryLine`), `ended` what
+    /// ended the last session by itself and what it waits for
+    /// (`SessionManager.endedLines`); `waitsForPower` adds the item to stop
+    /// waiting.
     static func items(
         sessionActive: Bool,
         sleepHeld: Bool,
@@ -109,11 +118,23 @@ enum StatusMenu {
         foreignSleep: String? = nil,
         outputsWaiting: [SavedAudioOutput] = [],
         lidSimulationBuild: Bool = false,
-        remaining: String? = nil
+        remaining: String? = nil,
+        lowBattery: String? = nil,
+        ended: [String] = [],
+        waitsForPower: Bool = false
     ) -> [Item] {
         var out: [Item] = []
+        for line in ended.compactMap(present) {
+            out.append(Item(title: line, kind: .info))
+        }
+        if waitsForPower {
+            out.append(Item(title: stopWaitingForPowerTitle, kind: .stopWaitingForPower))
+        }
         if sessionActive, let remaining = present(remaining) {
             out.append(Item(title: remainingLine(remaining), kind: .info))
+        }
+        if let lowBattery = present(lowBattery) {
+            out.append(Item(title: "\u{26A0} \(lowBattery)", kind: .warning))
         }
         if let held = SleepHeldLine.line(sessionActive: sessionActive, sleepHeld: sleepHeld) {
             out.append(Item(title: held.text, kind: held.isWarning ? .warning : .info))
@@ -189,6 +210,7 @@ enum StatusMenu {
     /// `outputsWaiting` are output devices still muted from a lid close
     /// because they were not connected to get their volume back; each gets
     /// a line and a button to stop waiting for it.
+    /// `lowBattery`, `ended` and `waitsForPower` as in `items`.
     /// Named apart from `items`, the menu's list, so a call can never
     /// reach the other one by its labels.
     static func popoverItems(
@@ -203,9 +225,21 @@ enum StatusMenu {
         shownStartError: String? = nil,
         commandRunning: String? = nil,
         foreignSleep: String? = nil,
-        outputsWaiting: [SavedAudioOutput] = []
+        outputsWaiting: [SavedAudioOutput] = [],
+        lowBattery: String? = nil,
+        ended: [String] = [],
+        waitsForPower: Bool = false
     ) -> [Item] {
         var out: [Item] = []
+        for line in ended.compactMap(present) {
+            out.append(Item(title: line, kind: .info, symbol: "moon.zzz"))
+        }
+        if waitsForPower {
+            out.append(Item(title: stopWaitingForPowerTitle, kind: .stopWaitingForPower))
+        }
+        if let lowBattery = present(lowBattery) {
+            out.append(Item(title: lowBattery, kind: .warning))
+        }
         if let held = SleepHeldLine.warning(sessionActive: sessionActive, sleepHeld: sleepHeld) {
             out.append(Item(title: held, kind: .warning))
         }
@@ -277,7 +311,8 @@ enum StatusMenu {
         settings: Selector,
         quit: Selector,
         relaunchBrowser: Selector,
-        stopWaitingForOutput: Selector
+        stopWaitingForOutput: Selector,
+        stopWaitingForPower: Selector
     ) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -309,6 +344,8 @@ enum StatusMenu {
                 let entry = action(title: item.title, selector: stopWaitingForOutput, key: "", target: target)
                 entry.representedObject = waiting
                 menu.addItem(entry)
+            case .stopWaitingForPower:
+                menu.addItem(action(title: item.title, selector: stopWaitingForPower, key: "", target: target))
             }
         }
         return menu

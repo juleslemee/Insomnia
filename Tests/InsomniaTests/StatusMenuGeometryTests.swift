@@ -55,7 +55,8 @@ final class StatusMenuGeometryTests: XCTestCase {
                         endSession: NSSelectorFromString("endSession"),
                         settings: NSSelectorFromString("settings"), quit: NSSelectorFromString("quit"),
                         relaunchBrowser: NSSelectorFromString("relaunch:"),
-                        stopWaitingForOutput: NSSelectorFromString("stopWaiting:"))
+                        stopWaitingForOutput: NSSelectorFromString("stopWaiting:"),
+                        stopWaitingForPower: NSSelectorFromString("stopWaitingForPower"))
     }
 
 }

@@ -26,7 +26,7 @@ struct CompactStatusMenu: View {
                 case .quit:
                     Button(item.title) { performAction(item.kind) }
                         .keyboardShortcut("q", modifiers: .command)
-                case .relaunchBrowser, .stopWaitingForOutput:
+                case .relaunchBrowser, .stopWaitingForOutput, .stopWaitingForPower:
                     Button(item.title) { performAction(item.kind) }
                 }
             }

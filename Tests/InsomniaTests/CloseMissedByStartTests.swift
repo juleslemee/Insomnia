@@ -25,6 +25,15 @@ final class CloseMissedByStartTests: XCTestCase {
         XCTAssertFalse(AppServices.closeMissedByStart(lidOpenWhenAsked: true, reading: .closedDisplaysUnknown))
     }
 
+    /// The battery's end undid the close actions, and the charger brought
+    /// the session back with the lid still closed (`WaitingSession`).
+    func testASessionThatGoesOnUnderAClosedLidGetsItsClose() {
+        let waited = WaitingSession(endsAt: Date(), needsPercent: nil)
+        XCTAssertTrue(SessionManager.StartRequest.goOn(waited).runsMissedClose(lidOpenWhenAsked: false))
+        XCTAssertFalse(SessionManager.StartRequest.asked(60).runsMissedClose(lidOpenWhenAsked: false))
+        XCTAssertTrue(SessionManager.StartRequest.asked(60).runsMissedClose(lidOpenWhenAsked: true))
+    }
+
     func testNoLidAtAllNeedsNothing() {
         XCTAssertFalse(AppServices.closeMissedByStart(lidOpenWhenAsked: true, reading: nil))
     }

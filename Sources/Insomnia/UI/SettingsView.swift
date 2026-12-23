@@ -180,7 +180,8 @@ struct SettingsView: View {
                 Text("End the session below")
                 Text(
                     "Stays below the Low Power Mode level. Moving one onto the other moves it "
-                        + "along, and Never for Low Power Mode turns this off.")
+                        + "along, and Never for Low Power Mode turns this off. A session started "
+                        + "below it runs until 3%, and one the battery ended goes on once you plug in.")
             }
             Toggle(isOn: manager.binding(\.thermalRules)) {
                 Text("Protect against overheating")

@@ -115,7 +115,8 @@ final class StatusMenuWarningTests: XCTestCase {
             settings: #selector(NSObject.description),
             quit: #selector(NSObject.description),
             relaunchBrowser: #selector(NSObject.description),
-            stopWaitingForOutput: #selector(NSObject.description)
+            stopWaitingForOutput: #selector(NSObject.description),
+            stopWaitingForPower: #selector(NSObject.description)
         )
         let entry = menu.items.first { $0.title == "Relaunch Arc unthrottled" }
         XCTAssertEqual(entry?.representedObject as? ThrottledBrowser, arc)
@@ -142,7 +143,8 @@ final class StatusMenuWarningTests: XCTestCase {
             settings: #selector(NSObject.description),
             quit: #selector(NSObject.description),
             relaunchBrowser: #selector(NSObject.description),
-            stopWaitingForOutput: #selector(NSObject.description)
+            stopWaitingForOutput: #selector(NSObject.description),
+            stopWaitingForPower: #selector(NSObject.description)
         )
         let entry = menu.items.first { $0.title == "Stop waiting for USB Headset" }
         XCTAssertEqual(entry?.representedObject as? SavedAudioOutput, headset)

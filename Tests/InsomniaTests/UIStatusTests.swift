@@ -559,7 +559,8 @@ final class UIStatusTests: XCTestCase {
             settings: NSSelectorFromString("settings"),
             quit: NSSelectorFromString("quit"),
             relaunchBrowser: NSSelectorFromString("relaunch:"),
-            stopWaitingForOutput: NSSelectorFromString("stopWaiting:")
+            stopWaitingForOutput: NSSelectorFromString("stopWaiting:"),
+            stopWaitingForPower: NSSelectorFromString("stopWaitingForPower")
         )
         XCTAssertEqual(menu.items.map { $0.accessibilityLabel() ?? $0.title }, items.map(\.title))
         XCTAssertFalse(menu.autoenablesItems)
@@ -583,7 +584,8 @@ final class UIStatusTests: XCTestCase {
             settings: NSSelectorFromString("settings"),
             quit: NSSelectorFromString("quit"),
             relaunchBrowser: NSSelectorFromString("relaunch:"),
-            stopWaitingForOutput: NSSelectorFromString("stopWaiting:")
+            stopWaitingForOutput: NSSelectorFromString("stopWaiting:"),
+            stopWaitingForPower: NSSelectorFromString("stopWaitingForPower")
         )
         menu.update()
         combined.update()

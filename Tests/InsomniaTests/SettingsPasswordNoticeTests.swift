@@ -88,6 +88,7 @@ final class SettingsPasswordSaveTests: XCTestCase {
         await fulfillment(of: [keychain.entered], timeout: 5)
 
         let floor = FloorRuleDriver(manager: m, notifier: h.notifier)
+        await floor.run(battery: .percent(60), isCharging: false, thermal: .nominal, lidClosed: false)
         await floor.run(battery: .percent(8), isCharging: false, thermal: .nominal, lidClosed: false)
 
         XCTAssertFalse(m.isActive, "the end floor ended the session")

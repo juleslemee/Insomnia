@@ -22,6 +22,7 @@ struct StatusPopoverView: View {
         var holdToEnd: () -> Void = {}
         var relaunch: (ThrottledBrowser) -> Void = { _ in }
         var stopWaiting: (SavedAudioOutput) -> Void = { _ in }
+        var stopWaitingForPower: () -> Void = {}
         var openSettings: () -> Void = {}
         var quit: () -> Void = {}
         var close: () -> Void = {}
@@ -349,6 +350,9 @@ struct StatusPopoverView: View {
                 .buttonStyle(PopoverButtonStyle(kind: .chip))
         case let .stopWaitingForOutput(waiting):
             Button(item.title) { actions.stopWaiting(waiting) }
+                .buttonStyle(PopoverButtonStyle(kind: .chip))
+        case .stopWaitingForPower:
+            Button(item.title, action: actions.stopWaitingForPower)
                 .buttonStyle(PopoverButtonStyle(kind: .chip))
         case .info, .warning, .separator, .endSession, .settings, .quit:
             EmptyView()

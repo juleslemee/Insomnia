@@ -20,7 +20,8 @@ final class EndSessionMenuTests: XCTestCase {
             settings: #selector(NSObject.description),
             quit: #selector(NSObject.description),
             relaunchBrowser: #selector(NSObject.description),
-            stopWaitingForOutput: #selector(NSObject.description)
+            stopWaitingForOutput: #selector(NSObject.description),
+            stopWaitingForPower: #selector(NSObject.description)
         )
     }
 

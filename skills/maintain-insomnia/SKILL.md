@@ -59,7 +59,12 @@ Match the warning to docs/recovery.md, "Recovery limits and manual attention".
   alone. Whoever set it turns sleep back on with
   `sudo pmset -a disablesleep 0`.
 - **Hotspot password unreadable by this build.** A reinstall changes the app's
-  signature. Enter the password again in Settings.
+  ad-hoc signature. Enter the password again in Settings. A source build signed
+  with a certificate of the user's own keeps it (docs/install.md, Build from
+  source).
+- **The session ended by itself.** The menu's first line says why. One the
+  battery ended goes on by itself, until the end it had, once the charger is
+  in; "Stop waiting for power" in the menu calls that off.
 
 ## Uninstall
 

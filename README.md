@@ -153,8 +153,8 @@ file and explains how upgrades replace them.
    It starts, extends and ends the same session the menu bar counts down,
    with the same battery and heat rules, and prints one line. It changes
    nothing itself, so when the app isn't running it says so and exits 1.
-   A build without this mode opens the menu bar app instead, so a script
-   that may meet one checks `InsomniaSessionCommandVersion` in the bundle's
+   An older build without this mode opens the menu bar app instead, so a
+   script that may meet one checks `InsomniaSessionCommandVersion` in the bundle's
    `Info.plist` first.
 
 You don't have to close the lid, and opening it doesn't end the session.
@@ -175,7 +175,9 @@ session finds it unlocked, unless a lid close locked it.
 
 On battery power, Insomnia turns on Low Power Mode below 40% and ends the
 session below 10%. Those are the defaults. You can change both in Settings,
-and an end floor of 0 turns the battery end off. The heat rules turn on Low Power
+and an end floor of 0 turns the battery end off. A session the battery ended
+goes on by itself when you plug in the charger, until the end it had. A session
+you start below 10% runs until 3%. The heat rules turn on Low Power
 Mode when the Mac gets seriously hot and end the session at critical heat.
 They are on by default, and Settings can turn them off. All of these rules
 only work while the app runs.

@@ -253,7 +253,14 @@ struct StatusRootView: View {
             .accessibilityLabel("Insomnia")
             .accessibilityAddTraits(.isButton)
             .accessibilityValue(eyeAccessibilityValue)
-            .help(compact ? "Open Insomnia" : "Insomnia")
+            .help(Self.eyeHelp(compact: compact, ended: manager.endedLines))
+    }
+
+    /// The eye's tooltip: what it is, and after a session that ended by
+    /// itself why it did. Static so it can be tested without a view.
+    static func eyeHelp(compact: Bool, ended: [String]) -> String {
+        let name = compact ? "Open Insomnia" : "Insomnia"
+        return ended.isEmpty ? name : "\(name). \(ended.joined(separator: " "))"
     }
 
     /// The time left when the bar shows no countdown beside the eye,

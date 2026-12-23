@@ -1390,6 +1390,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 holdToEnd: { [weak self] in self?.popoverHoldToEnd() },
                 relaunch: { [weak self] in self?.relaunchBrowser($0) },
                 stopWaiting: { [weak self] in self?.stopWaitingForOutput($0) },
+                stopWaitingForPower: { [weak self] in self?.manager.stopWaitingForPower() },
                 openSettings: { [weak self] in self?.openSettingsFromPopover() },
                 quit: { NSApplication.shared.terminate(nil) },
                 close: { [weak self] in self?.closePopover() }
@@ -1999,7 +2000,10 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             shownStartError: startError,
             commandRunning: manager.commandWarning,
             foreignSleep: manager.foreignSleepWarning,
-            outputsWaiting: manager.outputsWaitingForRestore
+            outputsWaiting: manager.outputsWaitingForRestore,
+            lowBattery: manager.lowBatteryLine,
+            ended: manager.endedLines,
+            waitsForPower: manager.waitingForPower != nil
         )
     }
 
@@ -2041,7 +2045,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             settings: #selector(menuOpenSettings),
             quit: #selector(menuQuit),
             relaunchBrowser: #selector(menuRelaunchBrowser(_:)),
-            stopWaitingForOutput: #selector(menuStopWaitingForOutput(_:))
+            stopWaitingForOutput: #selector(menuStopWaitingForOutput(_:)),
+            stopWaitingForPower: #selector(menuStopWaitingForPower)
         )
         // Pass the original event so AppKit chooses contextual-menu chrome
         // and placement, including Control-click and mirrored menu bars.
@@ -2111,8 +2116,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             foreignSleep: manager.foreignSleepWarning,
             outputsWaiting: manager.outputsWaitingForRestore,
             lidSimulationBuild: LidSimulationBuild.isCompiledIn,
-            remaining: inMenu ? manager.remainingText : nil
+            remaining: inMenu ? manager.remainingText : nil,
+            lowBattery: manager.lowBatteryLine,
+            ended: manager.endedLines,
+            waitsForPower: manager.waitingForPower != nil
         )
+    }
+
+    @objc func menuStopWaitingForPower() {
+        performMenuAction(.stopWaitingForPower)
     }
 
     @objc private func menuStopWaitingForOutput(_ sender: NSMenuItem) {
@@ -2148,6 +2160,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             relaunchBrowser(browser)
         case let .stopWaitingForOutput(waiting):
             Task { await manager.stopWaitingForOutput(waiting) }
+        case .stopWaitingForPower:
+            manager.stopWaitingForPower()
         }
     }
 

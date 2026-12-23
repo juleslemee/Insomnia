@@ -23,7 +23,8 @@ closed bag. Its design goals are to:
 ## Non-goals
 
 - Not a kernel extension, not a signed privileged helper, not a notarized
-  download. Built from source, ad-hoc signed, installed by a script.
+  download. Built from source, ad-hoc signed or with a certificate of your
+  own (Install), installed by a script.
 - Does not manage or restart the agents themselves. The only agent interaction
   is an optional "continue" keystroke into tagged tmux panes.
 - Does not touch sleep behaviour outside an active session.
@@ -37,7 +38,8 @@ closed bag. Its design goals are to:
   No Xcode project.
 - `build-app.sh` assembles a minimal `Insomnia.app` bundle (`LSUIElement =
   true`, no Dock icon) with `backstop.sh` sealed under `Contents/Resources`
-  and signs it ad-hoc.
+  and signs it ad-hoc, or with the certificate `install.sh` passes it
+  (Install).
   `install.sh` installs that build, or a prebuilt bundle passed with
   `--app` after verifying its integrity (only with
   `--allow-unverified-origin`, since it cannot verify where a bundle came
@@ -160,7 +162,12 @@ recovery; newly written journals use `frozenProcesses`.
   verified live.
 - Session end (timer, End now, Quit, battery floor, thermal critical):
   `sudo pmset -a disablesleep 0`, undo every RuntimeState entry, delete
-  session, notify.
+  session, notify. A session the battery ended goes on by itself once the
+  Mac has power again (section 6).
+- A session that ended by itself (the timer, the battery, critical heat)
+  says so until the next one starts: "Session ended at 7:18 AM: battery
+  fell below 10%." heads the right-click menu and the popover, and is in
+  the eye's tooltip. An end the person asked for says nothing there.
 - An end that cannot finish stays pending until a retry finishes it. One
   that changed nothing (a busy recovery lock, an unreadable state.json, a
   `sudo pmset` still holding the lock) leaves the session active. While an
@@ -188,6 +195,17 @@ recovery; newly written journals use `frozenProcesses`.
   the directory, and anyone who can write it already controls the app. The
   bundle declares the interface as `InsomniaSessionCommandVersion` in its
   Info.plist, because an older build opens the menu bar app instead.
+- Any other argument prints the usage and opens nothing (`LaunchArguments`:
+  exit 64, or 0 for `--help`). Settings macOS and Xcode pass themselves, a
+  word with one dash and its value or `-psn_…`, still open the app.
+- One copy of the menu bar app per support directory (`OnlyCopy`). It holds
+  a `flock` on `.app.lock` there from launch until its process ends. A copy
+  that cannot take it within 5 s, the time a copy that is just quitting
+  gets, prints and logs the pid of the one that runs and exits 1. Two would
+  share one session.json and one journal, each with its own idea of whether
+  a session runs. A lock that cannot be tried at all (an unreadable
+  directory) stops nothing. The command-line modes and the recovery agent
+  don't take it.
 
 ### 2. Sleep guard and root access
 
@@ -797,8 +815,9 @@ IOKit sends no event for a read that keeps failing.
 | condition | action | undo |
 |---|---|---|
 | battery below `lowPowerFloor` (default 40%) | `pmset -b lowpowermode 1` | charger connected, or session end |
-| battery below `endFloor` (default 10%; 0 turns the end off) | end session, notify, sleep a closed lid | — |
-| battery present but unreadable on two consecutive reads, on battery, `endFloor` above 0 | end session, notify, sleep a closed lid | — |
+| battery below `endFloor` (default 10%; 0 turns the end off) | end session, notify, sleep a closed lid | the session goes on once the charger is in |
+| battery below 4%, when it was below `endFloor` as it began to drain, or drains on the charger | end session, notify, sleep a closed lid | the session goes on once the charger is in; after a drain on the charger, once the battery is back at `endFloor` |
+| battery present but unreadable on two consecutive reads, on battery, `endFloor` above 0 | end session, notify, sleep a closed lid | the session goes on once the charger is in |
 | thermal state `serious`, or `fair` with no `nominal` since a `serious` (the second only with `thermalHoldUntilNominal`, on by default) | `lowpowermode 1` | thermal back to `nominal` (back to `fair` with the hold off), or session end |
 | thermal state `critical` | end session, notify, sleep a closed lid | — |
 | lid closed (if `lowPowerOnLidClose`, charging or not) | `lowpowermode 1`, no notification | lid opened, or session end |
@@ -825,6 +844,41 @@ the session without it. Settings enforces the order in 5% steps by moving the
 other floor when the two would cross (`endFloor` at most 95). A `config.json`
 that violates it is corrected at load by raising `lowPowerFloor` to `endFloor`
 + 5 (capped at 100), logged, and written back.
+
+**A battery already low.** `endFloor` ends a session whose battery runs down
+to it. A battery already below it when it begins to drain, because the session
+started there or the charger was pulled there, never ran down to it: the
+person wants the Mac awake now. Ended at once, with a closed lid then put to
+sleep, the Mac locked itself in the second it was asked to stay awake. Such a
+session runs down to 4% instead (`EndFloor.lowest`; the session ends as the
+battery reads 3%), until the battery is back at `endFloor`. On the charger no
+level ends a session unless the battery drains there, on a small charger that
+gives less than a busy Mac uses: a Mac whose sleep is held off cannot save
+itself when the battery is empty, so 4% ends it then too, and asleep it
+charges on that same charger. `EndFloor` follows this reading by reading, in
+memory: after a relaunch the first reading counts as the session's start. An
+`endFloor` set below 4% stays as it is, and 0 turns all of it off. The menu
+has a line while a session runs below `endFloor` ("Battery at 7%: the session
+ends at 3% unless you plug in the charger."), and one "Battery is low"
+notification says the same.
+
+**A session the battery ended goes on by itself** (`WaitingSession`) once
+there is power again, until the end it had. The end tells what it waits for:
+"The session goes on until 1:00 AM once you plug in the charger." For a
+session that ran its battery down on the charger it waits until the battery is
+back at `endFloor`, since going on earlier would only drain it again. The app
+follows the power source meanwhile (`PowerMonitor`, no polling). A Mac asleep
+with its lid closed wakes for a few seconds when the charger comes, and the
+app then holds it awake for the start (a `PreventSystemSleep` assertion for at
+most 60 s, `IOPMWakeHold`). The start is the usual one, journal and recovery
+agent first, and it posts "Session goes on". With the lid still closed it
+runs the lid-close actions again, since the end undid them. A start that fails
+is tried again at the next change of the battery, three times in all. "Stop
+waiting for power" in the menu, an end or a start of the person's own, a quit
+and the session's end time all stop the wait. A length asked for as the
+session goes on wins over the end it had. It is kept in memory only, so
+nothing goes on after a relaunch, and an end by the timer, by heat or by the
+person never goes on.
 
 The thermal cause holds from a `serious` reading until a `nominal` one. A Mac
 back at `fair` is still cooling down, and switching the mode off there brings
@@ -919,7 +973,8 @@ ends owe nothing.
   session ends.
 - The Keychain item is created with an access list naming only the saving
   build (`SecAccessCreate` with the running code as the sole trusted
-  application; under ad-hoc signing that is the build's cdhash). Reads run
+  application; under ad-hoc signing that is the build's cdhash, and under a
+  certificate every build signed with it). Reads run
   with the process-wide Keychain prompt switch off
   (`SecKeychainSetUserInteractionAllowed`, put back after each call), since
   the per-query no-UI keys only govern the data protection keychain. An item
@@ -1335,6 +1390,8 @@ Backstop, independent of the app:
 
 `UNUserNotificationCenter`: session ended (with reason), extend reminder 5
 minutes before end, battery floor reached, battery unreadable twice in a row,
+a session running below the end floor and what ends it now (once per reason),
+a session going on once there is power,
 thermal action taken, network gap recovered (with nudge summary), sleep
 restored by backstop, sleep disabled by something other than Insomnia
 (reconcile step 3, once per launch), lid-close settings changed by the
@@ -1417,8 +1474,9 @@ older build is tightened when the app reads it:
   (password entered once, stored in Keychain), `nudgeThreshold`
 - tmux targets, `tmuxNudgePressesEnter` (default off)
 - launch at login (`SMAppService.mainApp`). macOS ties the login item to
-  the bundle's signature and location, and `install.sh` ad-hoc signs a
-  fresh bundle on every run, so an upgrade can drop the registration.
+  the bundle's signature and location, and `install.sh` signs a fresh
+  bundle on every run, ad-hoc by default, so an upgrade can drop the
+  registration.
   config.json keeps `launchAtLoginInstall`, the code directory hash,
   bundle path and executable file identity (inode and birth time) of the
   install whose registration macOS last accepted. install.sh deletes the
@@ -1758,8 +1816,11 @@ downwards, never sideways. Top to bottom:
    network name, or "On" when Location is not allowed, with the reason as
    a tooltip), and only when they apply, Low Power Mode that Insomnia
    switched on ("Low Power Mode set by Insomnia"), frozen apps, paused
-   Docker and the last network gap.
-5. **Warnings.** One row each with an orange triangle: a session that is
+   Docker and the last network gap. Above them all, with no session: why
+   the last one ended by itself and, for one the battery ended, until when
+   it goes on and a "Stop waiting for power" button.
+5. **Warnings.** One row each with an orange triangle: a session that runs
+   below the end floor and what ends it now (section 6), a session that is
    not holding sleep (including one whose sleep check, section 1, could not
    set SleepDisabled again) or sleep still held with no session
    (`SleepHeldLine.warning`; a session holding sleep as it should gets no
@@ -1831,7 +1892,9 @@ second-resolution countdown next to the icon (or the end time, when Settings
 asks for it). Clicking the cup or countdown opens inline duration entry for an
 extension. Hold the end control to end the session. The right-click menu
 contains status lines (lid, watts, Wi-Fi, frozen apps, Docker), browser
-relaunch actions, End session while running, Settings, and Quit. End session
+relaunch actions, End session while running, Settings, and Quit. After a
+session that ended by itself it leads with why, and while one waits for power
+it has "Stop waiting for power" (section 6). End session
 uses the same journaled restoration as the hold control; it leaves the app
 open. Wi-Fi occupies its own status row below the lid, power and battery row.
 The right-click menu anchors to the same persistent status button in every mode
@@ -1918,6 +1981,7 @@ transitions. If it feels like a web dropdown, it is wrong.
 |---|---|---|
 | lid | IOKit interest notification | none, except one read every 2 s while the lid is closed and the display list cannot be read |
 | battery % | IOPS run loop source | none |
+| power, while a session the battery ended waits for it | IOPS run loop source | none |
 | battery unreadable | re-read every 30 s | one wake per 30 s, only while a session runs and the battery is unreadable |
 | thermal | `ProcessInfo` notification | none |
 | network path | `NWPathMonitor` | none |
@@ -1948,12 +2012,14 @@ Insomnia/
       LaunchdBackstop.swift
       LidActions.swift
       Log.swift
+      OnlyCopy.swift
       ProcessControl.swift
       SessionCommand.swift
       SessionManager.swift
       SessionMath.swift
       Shell.swift
       SleepGuard.swift
+      WaitingSession.swift
     System/
       AppNap.swift
       AudioControl.swift
@@ -1993,6 +2059,7 @@ Insomnia/
     ConfigTests.swift
     DisplayPowerTests.swift
     DurationInputTests.swift
+    EndFloorTests.swift
     FailoverMachineTests.swift
     FloorRulesTests.swift
     FreezerTests.swift
@@ -2000,6 +2067,7 @@ Insomnia/
     IntegrationWiringTests.swift
     LaunchdBackstopTests.swift
     LidActionsTests.swift
+    OnlyCopyTests.swift
     PmsetParsingTests.swift
     ReconcileLidGatingTests.swift
     ReconcileTests.swift
@@ -2007,6 +2075,7 @@ Insomnia/
     StoreTests.swift
     TestSupport.swift
     UIStatusTests.swift
+    WaitingSessionTests.swift
   scripts/
     build-app.sh           build, bundle (backstop.sh sealed inside), codesign
     install.sh             build-app.sh or a verified --app bundle, sudoers, launchd
@@ -2029,6 +2098,14 @@ Insomnia/
 git clone https://github.com/krishhgg/Insomnia.git && cd Insomnia
 ./scripts/install.sh      # asks for sudo once, for the sudoers file
 ```
+
+A source build is signed ad-hoc unless `INSOMNIA_LOCAL_SIGN_IDENTITY` names a
+code signing certificate whose key is in the keychain, or the installed copy
+is signed with one that still is (`signing_identity` in `install.sh`; `-` for
+ad-hoc again). Every build signed with one certificate is the same app to
+macOS, so the hotspot password one build saved is readable to the next. A
+release is always ad-hoc: `build-app.sh` takes a certificate only as an
+argument (`--sign`), and the Release workflow passes none.
 
 Then set up the hotspot and the app rules in Settings, and start a session.
 
@@ -2078,7 +2155,11 @@ validation record.
    with "Press Enter after continue" on, the line is submitted.
    Notification posted.
 11. **Floors.** Set `lowPowerFloor` above current charge → Low Power Mode on.
-    Plug in charger → off. Set `endFloor` above current charge → session ends.
+    Plug in charger → off. During a session set `endFloor` above current
+    charge → session ends, the menu says why and until when it goes on. Plug
+    in the charger → the session goes on until the end it had. Unplug it and
+    start a session below `endFloor` → it runs, and the menu says it ends at
+    3%.
 12. **Thermal.** Exercise injected thermal events first; verify responses to
     `serious`, `critical`, and recovery: Low Power Mode stays on at `fair`
     after `serious` and goes off at `nominal`. Do not intentionally overheat

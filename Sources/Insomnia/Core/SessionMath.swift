@@ -106,6 +106,24 @@ enum SessionMath {
         }
     }
 
+    /// The clock time of something that has happened, in the same style:
+    /// today the time alone, an earlier day with its weekday ("Sat 03:00"),
+    /// a week or more ago with the date.
+    static func formatPastTime(
+        _ date: Date,
+        now: Date,
+        calendar: Calendar = .autoupdatingCurrent,
+        locale: Locale = .autoupdatingCurrent
+    ) -> String {
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone)
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ..<1: return date.formatted(Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, calendar: calendar, timeZone: calendar.timeZone))
+        case 1...weekdayReachDays: return date.formatted(style.weekday(.abbreviated).hour().minute())
+        default: return date.formatted(style.day().month(.abbreviated).hour().minute())
+        }
+    }
+
     /// What the menu bar countdown reads for a session that ends at `endsAt`.
     static func countdownText(
         endsAt: Date,

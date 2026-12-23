@@ -48,7 +48,15 @@ struct MinimalStatusIcon: View {
             )
             return Self.runningStatus(countdown, style: manager.config.countdownStyle)
         }
-        return model.startError ?? "Inactive"
+        return model.startError ?? Self.idleStatus(ended: manager.endedLines)
+    }
+
+    /// Why the last session ended, when it did so by itself. The tooltip
+    /// ends the sentence.
+    static func idleStatus(ended: [String]) -> String {
+        guard !ended.isEmpty else { return "Inactive" }
+        let text = ended.joined(separator: " ")
+        return text.hasSuffix(".") ? String(text.dropLast()) : text
     }
 
     /// What the tooltip and VoiceOver say while a session runs. In the
