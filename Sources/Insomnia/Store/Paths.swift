@@ -81,6 +81,9 @@ struct Paths: Sendable, Equatable {
     /// flock(2) file shared with backstop.sh (`lockf -k` on the same path).
     /// Created once, never unlinked, so both sides lock the same inode.
     var recoveryLock: URL { appSupport.appendingPathComponent(".recovery.lock") }
+    /// flock(2) file the running menu bar app holds, so a second copy does
+    /// not open beside it (`OnlyCopy`). Never unlinked while the app may run.
+    var appLock: URL { appSupport.appendingPathComponent(".app.lock") }
     /// The `sudo pmset` left running that holds the recovery lock, written
     /// while it runs so a relaunch after a crash can name it. Removed when
     /// it exits, and by the next transaction that takes the lock.

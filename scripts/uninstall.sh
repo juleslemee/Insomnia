@@ -35,8 +35,9 @@
 # app or backstop.sh moved aside (session.json.unreadable-<stamp>, only that
 # exact shape), and then rmdir's its own directories only if they are empty.
 # Only regular files are removed; anything else at one of those paths is
-# left with a message. The lock file is never unlinked, so --purge leaves
-# APP_SUPPORT/.recovery.lock (and therefore APP_SUPPORT). The bundle trees
+# left with a message. The recovery lock's file is never unlinked, so --purge
+# leaves APP_SUPPORT/.recovery.lock (and therefore APP_SUPPORT); .app.lock,
+# which only a running app holds, goes with or without it. The bundle trees
 # removed are the installed app and install.sh's own leftovers beside it,
 # matched by the exact names install.sh gives them, and the agent plist goes
 # with the candidate plists install.sh and the app stage it from.
@@ -1061,7 +1062,7 @@ done
 if (( PURGE == 1 )); then
   step "Purging Insomnia's files in $APP_SUPPORT and $LOG_DIR"
   remove_owned "$SESSION" "$APP_SUPPORT/config.json" "$APP_SUPPORT/backstop.sh" \
-        "$APP_SUPPORT/unfinished-command.json" \
+        "$APP_SUPPORT/unfinished-command.json" "$APP_SUPPORT/.app.lock" \
         "$LOG_DIR/insomnia.log" "$LOG_DIR/insomnia.log.1" \
         "$LOG_DIR/handoffs.log" "$LOG_DIR/handoffs.log.1"
   (( ${#kept_brightness[@]} > 0 )) || remove_owned "$STATE"
@@ -1086,7 +1087,7 @@ if (( PURGE == 1 )); then
 else
   # unfinished-command.json names a sudo pmset that held the recovery lock;
   # this run holds it now, so that command has exited.
-  remove_owned "$APP_SUPPORT/backstop.sh" "$SESSION" "$APP_SUPPORT/unfinished-command.json"
+  remove_owned "$APP_SUPPORT/backstop.sh" "$SESSION" "$APP_SUPPORT/unfinished-command.json" "$APP_SUPPORT/.app.lock"
   (( ${#kept_brightness[@]} > 0 )) || remove_owned "$STATE"
   echo "Kept $APP_SUPPORT/config.json and $LOG_DIR (use --purge to remove)."
   collect_moved_aside_sessions
