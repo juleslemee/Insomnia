@@ -304,7 +304,9 @@ enum FreezePlanner {
                 Log.info("freeze: \(id) is on the denylist, skipped")
                 continue
             }
-            let instances = apps.filter { $0.bundleId == id }
+            // An app that has just quit stays in the workspace's list for a
+            // moment with -1 for its pid: nothing of it runs.
+            let instances = apps.filter { $0.bundleId == id && $0.pid > 0 }
             guard !instances.isEmpty else { continue }
             var pids: [Int32] = []
             for app in instances {

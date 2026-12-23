@@ -38,6 +38,16 @@ final class FreezerTests: XCTestCase {
         XCTAssertFalse(groups[0].pids.contains(200))
     }
 
+    /// An app that quit a moment ago is still listed, with -1 for its pid:
+    /// nothing of it is left to stop, and nothing is wrong.
+    func testAnAppThatHasQuitYieldsNoGroup() {
+        let quit = RunningApp(pid: -1, bundleId: "com.hnc.Discord", name: "Discord")
+        XCTAssertTrue(FreezePlanner.groups(bundleIds: ["com.hnc.Discord"], apps: apps + [quit], processes: processes, config: Config()).isEmpty)
+        let slack = RunningApp(pid: -1, bundleId: "com.tinyspeck.slackmacgap", name: "Slack")
+        let groups = FreezePlanner.groups(bundleIds: ["com.tinyspeck.slackmacgap"], apps: [slack] + apps, processes: processes, config: Config())
+        XCTAssertEqual(groups.map { Set($0.pids) }, [[100, 101, 102, 103]])
+    }
+
     func testNotRunningAppYieldsNoGroup() {
         let groups = FreezePlanner.groups(bundleIds: ["net.whatsapp.WhatsApp"], apps: apps, processes: processes, config: Config())
         XCTAssertTrue(groups.isEmpty)
