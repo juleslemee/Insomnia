@@ -354,8 +354,10 @@ final class ReleaseWorkflowTests: XCTestCase {
     }
 
     /// Releases are ad-hoc signed and not notarized: the workflow reads no
-    /// secret, imports no certificate, notarizes nothing, build-app.sh has
-    /// no Developer ID path (no signing identity from the environment, no
+    /// secret, imports no certificate, notarizes nothing and names
+    /// build-app.sh no certificate, build-app.sh takes one from its
+    /// arguments only (a source install's; no signing identity from the
+    /// environment) and has none of what a notarized release needs (no
     /// hardened runtime, no timestamp), and install.sh has no Developer ID
     /// origin check (no Gatekeeper assessment, no expected team) that could
     /// let a bundle skip --allow-unverified-origin. RecoveryScriptTests'
@@ -368,10 +370,13 @@ final class ReleaseWorkflowTests: XCTestCase {
         }
         let repo = workflowsDir.deletingLastPathComponent().deletingLastPathComponent()
         let build = try String(contentsOf: repo.appendingPathComponent("scripts/build-app.sh"), encoding: .utf8)
-        for absent in ["INSOMNIA_SIGN_IDENTITY", "--options", "--timestamp"] {
+        for absent in ["SIGN_IDENTITY", "--options"] {
             XCTAssertFalse(build.contains(absent), "build-app.sh contains \(absent)")
         }
+        XCTAssertFalse(build.replacingOccurrences(of: "--timestamp=none", with: "").contains("--timestamp"), "build-app.sh asks for a timestamp")
+        XCTAssertFalse(text.contains("--sign "), "release.yml names a certificate")
         XCTAssertTrue(build.contains(#""$CODESIGN" --force --sign - "$APP""#), "build-app.sh signs ad-hoc")
+        XCTAssertTrue(build.contains("\nIDENTITY=\"-\"\n"), "ad-hoc unless its caller names a certificate")
         let install = try String(contentsOf: repo.appendingPathComponent("scripts/install.sh"), encoding: .utf8)
         for absent in ["spctl", "SPCTL", "EXPECTED_TEAM_ID", "TeamIdentifier"] {
             XCTAssertFalse(install.contains(absent), "install.sh contains \(absent)")

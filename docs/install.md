@@ -138,9 +138,25 @@ open "$HOME/Applications/Insomnia.app"
 ```
 
 `scripts/install.sh` builds the same bundle the release workflow builds
-(`scripts/build-app.sh`), ad-hoc signed, and installs it the same way. It
-builds only when it runs from a checkout's `scripts` folder, with
-`Package.swift` one level up, and then runs the `build-app.sh` beside it. The
+(`scripts/build-app.sh`), ad-hoc signed, and installs it the same way.
+
+With a code signing certificate of your own in the login Keychain
+(`security find-identity -v -p codesigning` lists them), name it once:
+
+```bash
+INSOMNIA_LOCAL_SIGN_IDENTITY="Apple Development: Your Name (TEAMID)" ./scripts/install.sh
+```
+
+Every build signed with it is the same app to macOS, so a new build can still
+read the hotspot password an earlier one saved. Later installs take the
+certificate from the installed copy, `INSOMNIA_LOCAL_SIGN_IDENTITY=-` goes back
+to ad-hoc, and a certificate that has left the Keychain makes the build ad-hoc,
+which the installer says. The recovery agent then runs its check through the
+external shell verifier (below).
+
+`scripts/install.sh` builds only when it runs from a checkout's `scripts`
+folder, with `Package.swift` one level up, and then runs the `build-app.sh`
+beside it. The
 `install.sh` from a release zip stops and asks for `--app` instead, even when
 a `build-app.sh` was added to its folder after unpacking. A checkout of
 `v0.1.0` has the installer of that release; its README describes it.
@@ -188,7 +204,8 @@ login Keychain, not the configuration file.
 
 The recovery agent runs at login and every 60 seconds. Its command line pins
 the installed bundle's code requirement (for an ad-hoc build, the cdhash of
-that build) and verifies its signature and resources before executing the
+that build; for one signed with a certificate, its signer and the app's
+identifier) and verifies its signature and resources before executing the
 `backstop.sh` sealed inside the bundle. The native command uses the Security
 framework and directly executes `/bin/bash` with that script path; the external
 fallback runs `codesign --verify --strict`. Current ad-hoc builds start the

@@ -19,7 +19,10 @@ The Keychain item's access list names only the build of Insomnia that saved
 it, and Insomnia reads it with Keychain prompts switched off, so a join during
 an outage never raises a dialog. The installer signs each build ad hoc, which
 gives every install a new identity: after a reinstall the saved password is
-unreadable by the new build. Insomnia then skips the join, shows "Hotspot
+unreadable by the new build. A source build signed with a certificate of your
+own keeps one identity, and the password with it
+([docs/install.md](install.md), Build from source). Otherwise Insomnia then
+skips the join, shows "Hotspot
 password unreadable by this build" in the right-click menu and in Settings,
 and sends one notification per outage. The warning belongs to the SSID it was
 read for. Change the SSID and it goes, and Settings checks the new SSID's

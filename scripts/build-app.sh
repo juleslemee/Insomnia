@@ -3,15 +3,22 @@
 # source installs, and .github/workflows/release.yml runs it for the
 # downloadable package, so both produce the same bundle.
 #
-# Usage: scripts/build-app.sh --output DIR
+# Usage: scripts/build-app.sh --output DIR [--sign IDENTITY]
 #   Writes DIR/Insomnia.app, replacing a bundle already at that path. DIR is
 #   created if needed. Prints the bundle path last.
 #
-# The signature is always ad-hoc (`codesign --sign -`): releases are ad-hoc
-# signed and not notarized (docs/releasing.md). It identifies only this build
-# (its cdhash), and macOS blocks the first launch of a downloaded copy until
-# the user allows it. The bundle has no nested code, so there is no --deep;
-# backstop.sh under Contents/Resources is sealed as a resource.
+# The signature is ad-hoc (`codesign --sign -`) unless --sign names a
+# certificate: releases are ad-hoc signed and not notarized
+# (docs/releasing.md). It identifies only this build (its cdhash), and macOS
+# blocks the first launch of a downloaded copy until the user allows it. The
+# bundle has no nested code, so there is no --deep; backstop.sh under
+# Contents/Resources is sealed as a resource.
+#
+# --sign is for a source install on the machine that holds the certificate's
+# key (install.sh passes it). Every build signed with it is the same app to
+# macOS, so a hotspot password saved by one build can be read by the next. No
+# environment variable reaches it, so no release is ever signed that way by
+# accident.
 set -euo pipefail
 
 # Fixed tool paths: never taken from PATH. Tests patch these lines in a
@@ -26,11 +33,13 @@ CHMOD=/bin/chmod
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-usage() { echo "usage: $0 --output DIR" >&2; }
+usage() { echo "usage: $0 --output DIR [--sign IDENTITY]" >&2; }
 OUTPUT=""
+IDENTITY="-"
 while (( $# )); do
   case "$1" in
     --output) [[ $# -ge 2 ]] || { usage; exit 2; }; OUTPUT="$2"; shift 2 ;;
+    --sign) [[ $# -ge 2 && -n "$2" ]] || { usage; exit 2; }; IDENTITY="$2"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; usage; exit 2 ;;
   esac
@@ -130,8 +139,15 @@ step "Assembling $APP"
 "$PLUTIL" -lint "$APP/Contents/Info.plist" >/dev/null
 
 # 3. Sign --------------------------------------------------------------------
-step "Signing ad-hoc (this build is identified only by its cdhash)"
-"$CODESIGN" --force --sign - "$APP"
+if [[ "$IDENTITY" == - ]]; then
+  step "Signing ad-hoc (this build is identified only by its cdhash)"
+  "$CODESIGN" --force --sign - "$APP"
+else
+  step "Signing as $IDENTITY"
+  # No timestamp: it would ask Apple's server for one, and only a
+  # notarized release needs it.
+  "$CODESIGN" --force --timestamp=none --sign "$IDENTITY" "$APP"
+fi
 "$CODESIGN" --verify --strict "$APP"
 "$CODESIGN" -dvv "$APP" 2>&1 | grep -E '^(Identifier|Signature|Authority|TeamIdentifier|CDHash)=' || true
 echo "$APP"

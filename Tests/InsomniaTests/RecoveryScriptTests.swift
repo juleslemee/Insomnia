@@ -1308,6 +1308,24 @@ final class RecoveryScriptTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: victim, encoding: .utf8), "not Insomnia's")
     }
 
+    /// The lock a running app holds so no second copy opens goes with the
+    /// app; the recovery lock's file never does.
+    func testUninstallRemovesTheRunningAppsLockAndKeepsTheRecoveryLock() throws {
+        for purge in [false, true] {
+            let f = try ScriptFixture()
+            defer { f.destroy() }
+            try f.installMachinery()
+            let lock = f.home.appendingPathComponent(".app.lock")
+            try "4242\n".write(to: lock, atomically: true, encoding: .utf8)
+
+            let r = try f.run(f.uninstall, purge ? ["--purge"] : [])
+
+            XCTAssertEqual(r.status, 0, r.stderr + r.stdout)
+            XCTAssertFalse(f.exists(lock), "purge \(purge)")
+            XCTAssertTrue(f.exists(f.home.appendingPathComponent(".recovery.lock")), "purge \(purge)")
+        }
+    }
+
     /// With the journal still dirty the uninstall stops as before, names the
     /// unreadable session file as such, and says what will happen to it
     /// rather than asking for a repair.
@@ -4917,6 +4935,60 @@ final class RecoveryScriptTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: fx.appsDir.path), ["Insomnia.app"])
     }
 
+    /// The Keychain lets a build read the hotspot password an earlier one
+    /// saved only when both are signed by the same certificate, so a source
+    /// install takes the one the installed copy has.
+    func testASourceInstallKeepsTheCertificateOfTheInstalledCopy() throws {
+        try fx.prepareInstall()
+        fx.setMode("launchctl", "loaded")
+        try fx.writePreviousApp()
+        fx.setSigning("developer-id:ABCDE12345")
+        try "Apple Development: Tester (1234567890)\nDeveloper ID Application: Tester (ABCDE12345)\n"
+            .write(to: fx.root.appendingPathComponent("security.identities"), atomically: true, encoding: .utf8)
+
+        let r = try fx.run(fx.installRedirected, extraEnvironment: ["USER": "tester"])
+
+        XCTAssertEqual(r.status, 0, r.stderr + r.stdout)
+        let signs = fx.calls().filter { $0.hasPrefix("codesign --force") }
+        XCTAssertEqual(signs.count, 1, "\(signs)")
+        XCTAssertTrue(signs[0].hasPrefix("codesign --force --timestamp=none --sign Developer ID Application: Tester (ABCDE12345) "), signs[0])
+        XCTAssertTrue(fx.calls().contains("codesign -dvv \(fx.app.path)"), "asked of the installed copy: \(fx.calls())")
+    }
+
+    /// Its key moved to another Mac, say: ad-hoc again, and said.
+    func testASourceInstallWithoutThatCertificatesKeyIsAdHocAndSaysSo() throws {
+        try fx.prepareInstall()
+        fx.setMode("launchctl", "loaded")
+        try fx.writePreviousApp()
+        fx.setSigning("developer-id:ABCDE12345")
+        try "Developer ID Application: Tester (ZZZZZ99999)\n"
+            .write(to: fx.root.appendingPathComponent("security.identities"), atomically: true, encoding: .utf8)
+
+        let r = try fx.run(fx.installRedirected, extraEnvironment: ["USER": "tester"])
+
+        XCTAssertEqual(r.status, 0, r.stderr + r.stdout)
+        XCTAssertTrue(fx.calls().contains { $0.hasPrefix("codesign --force --sign - ") }, "\(fx.calls())")
+        XCTAssertTrue(r.stderr.contains("type the hotspot password in Settings again"), r.stderr)
+    }
+
+    /// The first time, or a change of certificate, is the user's to name; an
+    /// ad-hoc copy asks the keychain nothing.
+    func testTheUserNamesTheFirstCertificate() throws {
+        for (name, flag) in [("Developer ID Application: Tester (ABCDE12345)", "--timestamp=none --sign Developer ID Application: Tester (ABCDE12345) "), ("-", "--sign - ")] {
+            try? FileManager.default.removeItem(at: fx.callsLog)
+            try fx.prepareInstall()
+            fx.setMode("launchctl", "loaded")
+            try fx.writePreviousApp()
+            fx.setSigning("adhoc")
+
+            let r = try fx.run(fx.installRedirected, extraEnvironment: ["USER": "tester", "INSOMNIA_LOCAL_SIGN_IDENTITY": name])
+
+            XCTAssertEqual(r.status, 0, r.stderr + r.stdout)
+            XCTAssertTrue(fx.calls().contains { $0.hasPrefix("codesign --force \(flag)") }, "\(name): \(fx.calls())")
+            XCTAssertFalse(fx.calls().contains { $0.hasPrefix("security") }, "\(name): \(fx.calls())")
+        }
+    }
+
     func testInstallRejectsUnknownArguments() throws {
         try fx.prepareInstall()
 
@@ -6914,6 +6986,7 @@ private final class ScriptFixture {
             "LAUNCHCTL": bin.appendingPathComponent("launchctl").path,
             "SUDO": bin.appendingPathComponent("sudo").path,
             "CODESIGN": bin.appendingPathComponent("codesign").path,
+            "SECURITY": bin.appendingPathComponent("security").path,
             "CSRUTIL": bin.appendingPathComponent("csrutil").path,
             "SYSCTL": bin.appendingPathComponent("sysctl").path,
             "MV": bin.appendingPathComponent("mv").path,
@@ -7171,6 +7244,18 @@ private final class ScriptFixture {
             exec \(real) "$@"
             """)
         }
+        // The signing identities of the keychain, as `security find-identity
+        // -v -p codesigning` lists them (security.identities, one name a line).
+        try writeFake("security", """
+        printf 'security %s\\n' "$*" >> "\(r)/calls.log"
+        n=0
+        while IFS= read -r name; do
+          n=$((n + 1))
+          printf '  %d) 0123456789ABCDEF0123456789ABCDEF01234567 "%s"\\n' "$n" "$name"
+        done < <(cat "\(r)/security.identities" 2>/dev/null)
+        printf '     %d valid identities found\\n' "$n"
+        exit 0
+        """)
         try writeFake("csrutil", """
         mode="$(cat "\(r)/csrutil.mode" 2>/dev/null || echo enabled)"
         case "$mode" in

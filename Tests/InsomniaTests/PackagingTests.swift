@@ -555,6 +555,30 @@ final class PackagingTests: XCTestCase {
         }
     }
 
+    /// `--sign`, which install.sh passes for a source install, signs with a
+    /// certificate of the user's own; an empty one is refused before anything
+    /// is built.
+    func testBuildAppSignsWithTheCertificateItIsGiven() throws {
+        let (script, calls) = try patchedBuildApp(recordingCodesign: true)
+        let out = scratch.appendingPathComponent("out", isDirectory: true)
+        let bundle = out.appendingPathComponent("Insomnia.app").path
+        let environment = ["PATH": "/usr/bin:/bin", "HOME": scratch.path]
+
+        let r = try run("/bin/bash", [script.path, "--output", out.path, "--sign", "Developer ID Application: Example (ABCDE12345)"], environment: environment)
+
+        XCTAssertEqual(r.status, 0, r.output)
+        let recorded = try String(contentsOf: calls, encoding: .utf8).components(separatedBy: "\n").filter { $0.hasPrefix("codesign") }
+        XCTAssertEqual(recorded.first, "codesign --force --timestamp=none --sign Developer ID Application: Example (ABCDE12345) \(bundle)")
+        XCTAssertTrue(r.output.contains("Signing as Developer ID Application: Example (ABCDE12345)"), r.output)
+
+        try FileManager.default.removeItem(at: calls)
+        for arguments in [["--sign", ""], ["--sign"]] {
+            let refused = try run("/bin/bash", [script.path, "--output", out.path] + arguments, environment: environment)
+            XCTAssertEqual(refused.status, 2, "\(arguments): \(refused.output)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: calls.path), "something ran before the refusal")
+        }
+    }
+
     /// Every file build-app.sh removes, creates or copies goes through its
     /// fixed-path tools: `rm`, `mkdir`, `cp` and `chmod` placed first on
     /// PATH are never run, and the recorded tools are.

@@ -12,8 +12,10 @@
 # Where the bundle comes from:
 #   ./scripts/install.sh                      builds it from this checkout
 #                                             (scripts/build-app.sh, ad-hoc
-#                                             signed); only from a checkout's
-#                                             scripts/ folder (in_checkout)
+#                                             signed, or with the certificate
+#                                             in signing_identity); only from
+#                                             a checkout's scripts/ folder
+#                                             (in_checkout)
 #   ./install.sh --app /path/to/Insomnia.app  installs a prebuilt bundle, such
 #                                             as the one in a release zip
 #                                             (arm64 only, so this stops on a
@@ -55,6 +57,7 @@ LAUNCHCTL=/bin/launchctl
 SUDO=/usr/bin/sudo
 PLUTIL=/usr/bin/plutil
 CODESIGN=/usr/bin/codesign
+SECURITY=/usr/bin/security
 CSRUTIL=/usr/bin/csrutil
 BASE64=/usr/bin/base64
 DITTO=/usr/bin/ditto
@@ -326,6 +329,36 @@ only_api_client() { # pgrep-output bounded|direct
   done <<< "$1"
   (( checked == 1 ))
 }
+# What a source build is signed with. Ad-hoc ("-") gives every build an
+# identity of its own, and macOS keeps what it granted an app, and the
+# Keychain item with the hotspot password, for one identity: after each
+# install the password had to be typed again before the failover could join.
+# INSOMNIA_LOCAL_SIGN_IDENTITY names a code signing certificate whose key is
+# in this user's keychain ("-" for ad-hoc again). Without it a build takes
+# the certificate the installed copy is signed with, so once is enough; with
+# that certificate gone from the keychain it is ad-hoc, and says so.
+signing_identity() {
+  local authority identities
+  if [[ -n "${INSOMNIA_LOCAL_SIGN_IDENTITY:-}" ]]; then
+    printf '%s\n' "$INSOMNIA_LOCAL_SIGN_IDENTITY"
+    return 0
+  fi
+  authority=""
+  if [[ -d "$APP" ]]; then
+    authority="$("$CODESIGN" -dvv "$APP" 2>&1 | sed -n 's/^Authority=//p' | head -n 1)" || authority=""
+  fi
+  if [[ -z "$authority" ]]; then
+    echo "-"
+    return 0
+  fi
+  identities="$("$SECURITY" find-identity -v -p codesigning 2>/dev/null)" || identities=""
+  if [[ "$identities" == *"\"$authority\""* ]]; then
+    printf '%s\n' "$authority"
+  else
+    echo "The installed copy is signed as \"$authority\", which is not among this keychain's signing identities, so this build is signed ad-hoc: type the hotspot password in Settings again once it runs." >&2
+    echo "-"
+  fi
+}
 # Whether this app is running, as step 3 asks before the lock: pgrep and
 # codesign are direct calls, and a pgrep that fails counts as none, since
 # step 5 asks again under the lock.
@@ -436,7 +469,8 @@ else
     exit 1
   fi
   BUILD_DIR="$("$MKTEMP" -d)"
-  "$SCRIPT_DIR/build-app.sh" --output "$BUILD_DIR"
+  SIGN_IDENTITY="$(signing_identity)"
+  "$SCRIPT_DIR/build-app.sh" --output "$BUILD_DIR" --sign "$SIGN_IDENTITY"
   SOURCE_APP="$BUILD_DIR/Insomnia.app"
 fi
 
